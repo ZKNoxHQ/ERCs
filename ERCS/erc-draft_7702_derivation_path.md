@@ -15,10 +15,10 @@ requires: 155, 7702
 This ERC defines a single hierarchical deterministic derivation path for the secp256k1 keys of externally owned accounts (EOAs) that delegate their code with [EIP-7702](./eip-7702.md):
 
 ```
-m/44'/60'/7702'/d'/a'/p'/k/w
+m/44'/60'/N'/d'/a'/p'/k/w
 ```
 
-The first three levels are fixed. The next five select a protocol `d`, an account `a`, a purpose `p`, a chain `k` and an address index `w`. The ERC also defines a registry of purpose values, a list of protocol identifiers, rules for allocating address indexes, an account discovery procedure, and the 20-byte request a signing device receives to derive a key in this subtree.
+where `N` is the number of this ERC. The first three levels are fixed. The next five select a protocol `d`, an account `a`, a purpose `p`, a chain `k` and an address index `w`. The ERC also defines a registry of purpose values, a list of protocol identifiers, rules for allocating address indexes and an account discovery procedure.
 
 ## Motivation
 
@@ -34,9 +34,9 @@ This ERC addresses these points with the following requirements:
 
 1. There is exactly one path, so that importing a seed or migrating between wallets yields the same accounts.
 2. The path is rooted at `m/44'/60'`, the Ethereum coin type, so that existing Ethereum tooling can derive the keys.
-3. The levels an application varies come after the levels fixed for it, so that hardware signers can lock an application to `m/44'/60'/7702'` or to the subtree of one protocol.
+3. The levels an application varies come after the levels fixed for it, so that hardware signers can lock an application to `m/44'/60'/N'` or to the subtree of one protocol.
 4. Keys of different protocols are separated, so that applications sharing a seed do not collide.
-5. Addresses meant for one chain differ from those meant for other chains, so that activity on different chains is not linked by address.
+5. Each address is bound to one chain, so that activity on different chains is not linked by address and a wallet only needs to watch that chain to know whether the address was used.
 
 ## Specification
 
@@ -47,25 +47,25 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 Keys are derived with [BIP-32](https://github.com/bitcoin/bips/blob/9f3d3bc6a60db16efbdc71ac8f7ea30217fc0c39/bip-0032.mediawiki) over secp256k1, from a master key typically obtained from a [BIP-39](https://github.com/bitcoin/bips/blob/9f3d3bc6a60db16efbdc71ac8f7ea30217fc0c39/bip-0039.mediawiki) seed, along the path:
 
 ```
-m / 44' / 60' / 7702' / d' / a' / p' / k / w
+m / 44' / 60' / N' / d' / a' / p' / k / w
 ```
 
 | Level | Name | Hardened | Value |
 |-------|------|----------|-------|
 | 1 | BIP-43 purpose | yes | `44'`, as in [BIP-44](https://github.com/bitcoin/bips/blob/9f3d3bc6a60db16efbdc71ac8f7ea30217fc0c39/bip-0044.mediawiki) |
 | 2 | Coin type | yes | `60'`, Ether in SLIP-0044 |
-| 3 | Account type | yes | `7702'` |
+| 3 | ERC number | yes | `N'`, the number of this ERC |
 | 4 | Protocol `d` | yes | `0` or a protocol identifier, `0 <= d < 2^31` |
 | 5 | Account `a` | yes | `0 <= a < 2^31` |
 | 6 | Purpose `p` | yes | a value from the purpose registry, `0 <= p < 2^31` |
-| 7 | Chain `k` | no | `0` or a chain ID, `0 <= k < 2^31` |
+| 7 | Chain `k` | no | a chain ID, `1 <= k < 2^31` |
 | 8 | Address index `w` | no | `0 <= w < 2^31` |
 
 The Ethereum address of the account is the address of the public key at the leaf of this path. A wallet conforming to this ERC MUST derive the keys of the persistent EIP-7702 accounts it creates at this path and MUST NOT use any other path for them.
 
 Single-use senders that a protocol derives in its own subtree are out of scope, for example a sender derived from a privacy pool note and used for a single withdrawal.
 
-Level 3 holds the number of the EIP that defines the account type, hardened. This ERC only defines the value `7702'`.
+Level 3 holds the number of this ERC, hardened, as [BIP-43](https://github.com/bitcoin/bips/blob/9f3d3bc6a60db16efbdc71ac8f7ea30217fc0c39/bip-0043.mediawiki) does for BIPs. In this document `N` denotes that number.
 
 ### Protocol
 
@@ -94,19 +94,17 @@ Values from `4` to `65535` are reserved for future ERCs. Wallets MUST NOT derive
 
 ### Chain
 
-`k = 0` designates an address meant to be used on any chain. Otherwise `k` is the chain ID, as defined in [EIP-155](./eip-155.md), of the only chain on which the address is meant to be used. A chain whose ID is greater than or equal to `2^31` uses `k = 0`.
+`k` is the chain ID, as defined in [EIP-155](./eip-155.md), of the chain on which the address is used. `k` MUST NOT be `0`. A chain whose ID is greater than or equal to `2^31` cannot be represented and is out of scope of this ERC.
 
-A key derived with `k != 0` MUST NOT sign a transaction or an EIP-7702 authorization for a chain other than `k`. In particular, it MUST NOT sign an EIP-7702 authorization whose chain ID is `0`.
-
-Wallets SHOULD use `k` equal to the chain ID for purposes `0`, `1` and `3`, so that addresses used on different chains are not linked. Wallets SHOULD use `k = 0` for purpose `2` when the address is given out without naming a chain, so that funds sent on another chain reach an address the wallet watches.
+An address can still receive funds on another chain, for instance from a bridge or by mistake. Wallets SHOULD watch their addresses on every chain they support. A key MAY sign a transaction or an EIP-7702 authorization for a chain other than `k` after the user has been warned and has explicitly confirmed. A key MUST NOT sign an EIP-7702 authorization whose chain ID is `0`.
 
 ### Address index
 
-`w` starts at `0` and is incremented sequentially within each `(d, a, p, k)` branch. With `k = 0` the same counter serves every chain, because the address is the same on every chain. A wallet allocating a new index:
+`w` starts at `0` and is incremented sequentially within each `(d, a, p, k)` branch. A wallet allocating a new index:
 
 - MUST reserve and persist the index before signing anything with its key;
 - MUST NOT reuse an index whose key has signed anything, including an operation that was abandoned or failed;
-- SHOULD check that the candidate address has a zero nonce and no code before using it, on chain `k`, or on every chain it supports when `k = 0`;
+- SHOULD check that the candidate address has a zero nonce and no code on chain `k` before using it;
 - SHOULD NOT leave more than 20 consecutive reserved and unused indexes in a branch.
 
 ### Account discovery
@@ -114,26 +112,10 @@ Wallets SHOULD use `k` equal to the chain ID for purposes `0`, `1` and `3`, so t
 A wallet restoring a seed SHOULD discover accounts as follows, for `d = 0` and for each protocol identifier it supports:
 
 1. Set `a = 0`.
-2. For each registered purpose `p`, and for `k = 0` and each chain ID the wallet supports, derive addresses for `w = 0, 1, 2, ...` and stop after 20 consecutive unused addresses. An address with `k != 0` is checked on chain `k` only, an address with `k = 0` on every chain the wallet supports.
+2. For each registered purpose `p` and each chain ID `k` the wallet supports, derive addresses for `w = 0, 1, 2, ...` on chain `k` and stop after 20 consecutive unused addresses.
 3. If at least one address of account `a` is used, increment `a` and go to step 2. Otherwise stop.
 
-An address is used if it has a nonzero nonce, a nonzero balance, nonempty code (including a delegation designator `0xef0100 || address`), or any other activity the wallet tracks. A payment address may have forwarded everything it received, so wallets SHOULD also count past incoming transfers as use for purpose `2`.
-
-### Signing device request
-
-A signing device that restricts an application to the prefix `m/44'/60'/7702'`, or to `m/44'/60'/7702'/d'` for one protocol, SHOULD receive the variable levels as a 20-byte request:
-
-```
-d || a || p || k || w
-```
-
-where each field is a 32-bit unsigned big-endian integer without the hardened bit. The device:
-
-- MUST build the full path itself from the fixed prefix and the five fields, and MUST NOT accept a full path from the host for this subtree;
-- MUST reject the request if any field is greater than or equal to `2^31`, if `p` is a reserved purpose, or, for an application restricted to one protocol, if `d` is not the identifier of that protocol;
-- MUST set the hardened bit on `d`, `a` and `p`, and MUST NOT set it on `k` and `w`;
-- MUST refuse to sign with a key derived with `k != 0` a transaction or an EIP-7702 authorization for another chain, including an authorization with chain ID `0`;
-- SHOULD display the name of the protocol for a known `d`, the name of the purpose for a registered `p`, and the chain when `k != 0`.
+An address is used if it has a nonzero nonce, a nonzero balance, nonempty code (including a delegation designator `0xef0100 || address`), or any other activity the wallet tracks. A payment address may have forwarded everything it received, so wallets SHOULD also count past incoming transfers as use for purpose `2`. Wallets SHOULD also look for funds held by discovered addresses on the other chains they support.
 
 ## Rationale
 
@@ -141,9 +123,9 @@ where each field is a 32-bit unsigned big-endian integer without the hardened bi
 
 **Root at `m/44'/60'`.** Keys in this subtree are ordinary Ethereum keys. Wallets and hardware applications already allowed on `m/44'/60'` can derive them, which makes import and migration possible without a dedicated application.
 
-**Fixed levels first.** Hardware signers declare the paths an application may use as prefixes and do not support a wildcard in the middle of a path. An earlier version of this layout, `m/44'/60'/a'/7702'/p'/c/w`, could not be locked to a subtree. Placing the account type at level 3 makes `m/44'/60'/7702'` a usable prefix, and placing the protocol at level 4 makes `m/44'/60'/7702'/d'` a usable prefix for an application dedicated to one protocol.
+**Fixed levels first.** Hardware signers declare the paths an application may use as prefixes and do not support a wildcard in the middle of a path. An earlier version of this layout, `m/44'/60'/a'/N'/p'/c/w`, could not be locked to a subtree. Placing the ERC number at level 3 makes `m/44'/60'/N'` a usable prefix, and placing the protocol at level 4 makes `m/44'/60'/N'/d'` a usable prefix for an application dedicated to one protocol.
 
-**Account type `7702'` at level 3.** As in [BIP-43](https://github.com/bitcoin/bips/blob/9f3d3bc6a60db16efbdc71ac8f7ea30217fc0c39/bip-0043.mediawiki), the index names the specification the subtree follows. Using the number of EIP-7702, instead of the number of this ERC, keeps the value known before number assignment and tied to the account type.
+**ERC number at level 3.** As in BIP-43, the index names the specification that defines the layout of the subtree. The keys below it are ordinary EOAs that may or may not delegate with EIP-7702, for instance a payment address that only receives, so the number of this ERC describes the subtree better than the number of EIP-7702. A later ERC defining another layout gets its own subtree.
 
 **Protocol before account.** Several applications can share one seed, for instance a Railgun wallet and a wallet handling Tornado Cash, and each keeps its own index counters. Without a protocol level both would hand out the same address: one address would then execute exits from two protocols, which links them on chain, and each application could overwrite the delegation of the other. A hardened protocol level separates their keys for every purpose and lets a device or a host restrict an application to the subtree of its protocol. Encoding the protocol in the bits of the purpose, or in a non-hardened level, would not allow such a restriction. Reusing the index each protocol already uses in its own key derivation needs no new registry and keeps the value recognizable.
 
@@ -151,7 +133,7 @@ where each field is a 32-bit unsigned big-endian integer without the hardened bi
 
 **Hardened `d'`, `a'` and `p'`.** Public data or a leaked private key from one `(d, a, p)` subtree gives no information about any other subtree.
 
-**Chain level.** An address that is the same on every chain links the activity of its owner across chains, so a chain level gives each chain its own addresses for persistent accounts. `k = 0` follows the meaning of chain ID `0` in EIP-7702 authorizations, valid on every chain. Binding a key to its chain lets a device refuse authorizations meant for another chain. Payment addresses default to `k = 0` because a payer may pick the wrong chain. Chain IDs of `2^31` or more do not fit in the level and fall back to `k = 0`.
+**Chain level.** An address that is the same on every chain links the activity of its owner across chains, and a wallet that does not watch a chain cannot tell whether an address was used there. Binding each address to one chain solves both: a wallet allocating an index on chain `k` only needs to check chain `k`. A value meaning any chain would bring back collisions on chains a wallet does not watch, so `k = 0` is not allowed, and no key of this subtree signs an EIP-7702 authorization valid on every chain. Signing for another chain remains possible after a warning, because bridges usually deliver to the same address on the destination chain and funds can be sent on the wrong chain. Chain IDs of `2^31` or more do not fit in a non-hardened level; at the time of writing they concern a small number of chains, mostly test networks.
 
 **Non-hardened `k` and `w` after `p'`.** The extended public key at depth 6 lets a service derive every address of one purpose, on every chain, without holding private keys, for instance a payment backend generating deposit addresses or a watch-only indexer. Placing the chain before the purpose would require one extended public key per chain. The cost of non-hardened levels is described in Security Considerations.
 
@@ -171,7 +153,7 @@ where each field is a 32-bit unsigned big-endian integer without the hardened bi
 
 This ERC defines a new path and changes no existing behavior.
 
-The path does not collide with the layouts commonly used by Ethereum wallets: `m/44'/60'/0'/0/x`, `m/44'/60'/x'/0/0` and `m/44'/60'/0'/x`. The node `m/44'/60'/7702'` coincides with account `7702` of the layout `m/44'/60'/x'/0/0`, whose wallets derive `m/44'/60'/7702'/0/0`. At depth 4 that layout uses the non-hardened index `0` while this ERC uses the hardened index `d'`, so the keys never coincide. An extended public key for `m/44'/60'/7702'` only yields non-hardened children and reveals nothing about this subtree.
+The path does not collide with the layouts commonly used by Ethereum wallets: `m/44'/60'/0'/0/x`, `m/44'/60'/x'/0/0` and `m/44'/60'/0'/x`. The node `m/44'/60'/N'` coincides with account `N` of the layout `m/44'/60'/x'/0/0`, whose wallets derive `m/44'/60'/N'/0/0`. At depth 4 that layout uses the non-hardened index `0` while this ERC uses the hardened index `d'`, so the keys never coincide. An extended public key for `m/44'/60'/N'` only yields non-hardened children and reveals nothing about this subtree.
 
 The path has 8 levels. Implementations limited to fewer levels cannot support this ERC. Some hardware signers only accept a fixed set of five-level path patterns for Ethereum signing and need an update to support it.
 
@@ -193,91 +175,110 @@ BIP-39 seed:
 
 As a sanity check, this seed gives `0x9858EfFD232B4033E47d90003D41EC34EcaEda94` at `m/44'/60'/0'/0/0`.
 
-| Path | Device request | Address |
-|------|----------------|---------|
-| `m/44'/60'/7702'/0'/0'/0'/0/0` | `0x0000000000000000000000000000000000000000` | `0x6EC9bA7642cAD607aD652B411Beb6E5517b63662` |
-| `m/44'/60'/7702'/0'/0'/1'/1/0` | `0x0000000000000000000000010000000100000000` | `0x0328ee9BDf8cd56675ffC8D06bAE4A7C8b9d71Ab` |
-| `m/44'/60'/7702'/0'/0'/2'/0/0` | `0x0000000000000000000000020000000000000000` | `0x1034775461aB34c2bFA976A45A47af0c69e64480` |
-| `m/44'/60'/7702'/0'/0'/2'/0/1` | `0x0000000000000000000000020000000000000001` | `0x8A012eA387B64398401Ba82a39e20B2BDEBe5530` |
-| `m/44'/60'/7702'/0'/0'/3'/42161/0` | `0x0000000000000000000000030000a4b100000000` | `0x706da964083B5Be72Bc81a82f5092580f54e5A39` |
-| `m/44'/60'/7702'/0'/1'/0'/0/0` | `0x0000000000000001000000000000000000000000` | `0x4b16a0FeEc58C9812e272598dC5A34CB177C8270` |
-| `m/44'/60'/7702'/1984'/0'/0'/1/0` | `0x000007c000000000000000000000000100000000` | `0xaB4c832f26dD0Ee7DD010a35CaA51be96125E070` |
-| `m/44'/60'/7702'/1984'/0'/0'/42161/0` | `0x000007c000000000000000000000a4b100000000` | `0xcD3003DB7eCA9e134abB70a6A81170d707A0A459` |
-| `m/44'/60'/7702'/29795'/0'/0'/1/0` | `0x0000746300000000000000000000000100000000` | `0xDD753817F6463ECDb2d6Ce0eA29EE124F81c95Ab` |
-| `m/44'/60'/7702'/28784'/0'/0'/1/0` | `0x0000707000000000000000000000000100000000` | `0x8abcD7518fBDD446884ED5B2DBbb6F1e471726E1` |
+The vectors below use `N = 9999` as a placeholder. They will be regenerated with the number assigned to this ERC.
 
-| Path | Private key |
-|------|-------------|
-| `m/44'/60'/7702'/0'/0'/0'/0/0` | `0xd0cefbf2e0bee866bc37251ee59533718ca1a41913f4700e20b32b254e4c5f4c` |
-| `m/44'/60'/7702'/0'/0'/1'/1/0` | `0x57b4a07cff3aed59718f56395145794a723663674504e070b6c40d2a715f6d1d` |
-| `m/44'/60'/7702'/0'/0'/2'/0/0` | `0x1a1e6a3937bbfb1c83b3c9bc84aa82c6007948e1fa9e505a10d96315331dfc89` |
-| `m/44'/60'/7702'/0'/0'/2'/0/1` | `0x478af5a10e64cdb412dc6d71696126a907f0db7ea3ffbe9b4829a7f228052e08` |
-| `m/44'/60'/7702'/0'/0'/3'/42161/0` | `0xcd6f929176c340ad761c5c492e0f9cb8c951519924de5ac41b7abf7635c8be60` |
-| `m/44'/60'/7702'/0'/1'/0'/0/0` | `0x635835544a5e006a1344d78429f59b7f1f926752d4d2ecee04b869925b24a560` |
-| `m/44'/60'/7702'/1984'/0'/0'/1/0` | `0x526d38fa5f4e1712fc45f650e4369f44372aa0b1f7c7edc3f6eec494c558787d` |
-| `m/44'/60'/7702'/1984'/0'/0'/42161/0` | `0xa1410634276c9f9ed19ae7e84f7d98f7de5b9e2908072a97cc69d64887976950` |
-| `m/44'/60'/7702'/29795'/0'/0'/1/0` | `0xaadb1757ca84d4be055425b163cae70c23ee9c04a8c7ac44ab0101c1d25b150b` |
-| `m/44'/60'/7702'/28784'/0'/0'/1/0` | `0x199681b3c559077f24276869c7e6344f2ff39887bfea5bebf15e72260e41fcc5` |
+### Keys
 
-Watch-only derivation: the extended public key of `m/44'/60'/7702'/0'/0'/2'` is
+| Path | Private key | Address |
+|------|-------------|---------|
+| `m/44'/60'/9999'/0'/0'/2'/8453/1` | `0x1f01ae56c141d1261f5ae9753231ec238894b5229cd866f04cc5072c6731ad8a` | `0x687285a413f2Bf0db7D20ab57EA9bD327c1372aE` |
+| `m/44'/60'/9999'/0'/0'/3'/42161/0` | `0x8d4ab6b56ac4a804ad9b157bdae4004adca9a66d3d581d2cae91a32d359b5d0c` | `0xC7951F5f79dcbCdD48d9D696bE2319AC4C8b91B6` |
+| `m/44'/60'/9999'/1984'/0'/0'/1/0` | `0x391caf2574c5b31940860f6fb1b3cd7c03f3a3c22a6c7daa1bb17120c18e1d0b` | `0xE0007d9Bde7948a48a1F195FAD9c0d2AF33B2ca9` |
+
+### Derivation chain
+
+Extended keys along `m/44'/60'/9999'/1984'/0'/0'/1/0`, the address executing calls after a Railgun exit on Ethereum mainnet, from level 3 to the leaf:
+
+- Chain `m/44'/60'/9999'`
+  - ext pub: `xpub6DCoCpSuQZJc6PZD4uAc46MoUSRKLBnWCXAqkgWwb4Zs5eMiu9fuAVEs1NwQVbNGQ8riPrxCPc9BhWJsttgy1ENZFMm2sqDCihNeDYc6oxC`
+  - ext prv: `xprv9zDSoJv1aBkJsuUjxsdbgxR4vQapvj4eqJFExJ7L2j2tCr2aMcMecgvPA8xtom1JsXx8ASoXNyeQWx4mEjHGzkdCTCKRiMU3CZe6BTXsEiq`
+- Chain `m/44'/60'/9999'/1984'`
+  - ext pub: `xpub6FB8qjXQeb2XoKoCnCH9svX4CewGBh6Fd6nauqCU7GH7m2wxgG67abp2TwrPAcbVc2T3TE9NTnGoyzJLJpDRvZLcc9xRnYafgLWnW59JhnT`
+  - ext prv: `xprvA2BnSDzWpDUEaqijgAk9WnaKed6mnENQFsrz7SnrYvk8tEcp8ims2oVYcfapzHYHsotYem8Rx2YyF9zGQMDMf9a4BiapTqFq4DpQKtYhseh`
+- Chain `m/44'/60'/9999'/1984'/0'`
+  - ext pub: `xpub6Ftz9qXmUj2NLgAXhPnrRvHVVjtjSmokQg5LPWeAwy2qGdcu2uzYeVH4uYYMjy81ytNEup1WQYfVBAMfgVwS6qcEpHwxFSstxFWLCPX5cnU`
+  - ext prv: `xprvA2udkKzseMU58C64bNFr4nLkwi4F3K5u3T9jb8EZPdVrPqHkVNgJ6gxb4HevZ54TN5UgL5tFkShc34PF1yY8ThmYZLydniH1iujP5fmBYEz`
+- Chain `m/44'/60'/9999'/1984'/0'/0'`
+  - ext pub: `xpub6HgXh7C2KMcLQLTT3ZbZTDXEr5fxtFXwnJr8EFf1KMzV6oktEQopb6uqpxX6VggUu21zx6GPKikYJ7Cc8WbuUD3PJ4yzmjDrDmpBraNjhyH`
+  - ext prv: `xprvA4hBHbf8Uz43BrNywY4Z65aWJ3qUUnp6R5vXRsFPm2TWE1RjgsVa3JbMyiHJKGr8xJsdVALVhsUbPnPJX6FMein4fimngipxTEe3S7xp85L`
+- Chain `m/44'/60'/9999'/1984'/0'/0'/1`
+  - ext pub: `xpub6LtVFcfy8jwNPwE3jEtwj9y5XnbtEQMM958GhdTQQHnQsrwuzZ4TcKtbEp3EH32Qigp5h79x6WFqXxAzLmDCbsPHKuZFL2EAdd7SM87Chvf`
+  - ext prv: `xprvA7u8r795JNP5BT9adDMwN22LykmPpwdVmrCfuF3nqxFS14cmT1kD4Xa7PXLzftKc2SEp5ocPZ3js6o9YpHQj1UU24npe6fK55QtQhn5LRQU`
+- Chain `m/44'/60'/9999'/1984'/0'/0'/1/0`
+  - ext pub: `xpub6MctDwZD8SZayUGk4J65TqhMbiBnDg4Bz4ZDjp5Jv8sQ52T2k5UzuzPMLzgdavGDoMYogpuUTHr2f65gnj3K1cwnAdNUHTwfDTdj3mvbkum`
+  - ext prv: `xprvA8dXpS2KJ51HkzCGxGZ56hkd3gMHpDLLcqdcwRfhMoLRCE7tCYAkNC4sVhBDv8hU6Bt72ZThkTd7NfsFRbnm2Rojjf9CGrgzMjZsAV2Jn9N`
+
+### Watch-only derivation
+
+The extended public key of `m/44'/60'/9999'/0'/0'/2'` is
 
 ```
-xpub6JQbxokrqWHyyU8JquqkPYYCEbUnpw1ohFwm1t9hfSV44btR8SYFUW31kw1j1qygRJBEdjrVyPZX9EtQWXmGAetirchZnCN5BUhDWugptb7
+xpub6K5sAobU79wsYJPcQ3o4A4NQhXdSMKqW5ZSDVGwmxasKJUupEzZoFiR42uKqAUjHfZYgkxs3avH3QMKfwPxhdVUJeJC4XUTNwmVqF2CQuui
 ```
 
-and public derivation of `0/1` from it gives `0x8A012eA387B64398401Ba82a39e20B2BDEBe5530`, the address of `m/44'/60'/7702'/0'/0'/2'/0/1` above.
+and public derivation of `8453/1` from it gives `0x687285a413f2Bf0db7D20ab57EA9bD327c1372aE`, the address of `m/44'/60'/9999'/0'/0'/2'/8453/1` above.
 
-The following requests MUST be rejected: `0x8000000000000000000000000000000000000000` (`d >= 2^31`), `0x0000000000000000000000040000000000000000` (reserved purpose), `0x0000000000000000000000008000000000000000` (`k >= 2^31`), `0x0000000000000000000000000000000080000000` (`w >= 2^31`), and any request whose length is not 20 bytes.
+### Non-conforming paths
 
-A device holding the key of `m/44'/60'/7702'/1984'/0'/0'/1/0` MUST refuse an EIP-7702 authorization with chain ID `0` or `42161`, and MAY sign one with chain ID `1`.
+Wallets MUST NOT derive keys at the following paths:
+
+- `m/44'/60'/N'/0'/0'/0'/0/0`: `k` is `0`;
+- `m/44'/60'/N'/0'/0'/4'/1/0`: `p` is a reserved purpose;
+- `m/44'/60'/N'/0/0'/0'/1/0`: `d` is not hardened;
+- `m/44'/60'/N'/0'/0'/0'/1'/0`: `k` is hardened.
+
+### Chain rules
+
+The key of `m/44'/60'/N'/1984'/0'/0'/1/0` MUST NOT sign an EIP-7702 authorization with chain ID `0`, MAY sign one with chain ID `42161` only after the user has been warned and has confirmed, and MAY sign one with chain ID `1`.
 
 ## Reference Implementation
 
 ```python
 HARDENED = 0x80000000
-PREFIX = (44 | HARDENED, 60 | HARDENED, 7702 | HARDENED)
+ERC_NUMBER = None  # the number assigned to this ERC
 RESERVED_PURPOSES = range(4, 0x10000)
 
 # Informative list of known protocol identifiers.
 PROTOCOLS = {"railgun": 1984, "tornado-cash": 29795, "privacy-pools": 28784}
 
 
+def erc_number() -> int:
+    if ERC_NUMBER is None:
+        raise RuntimeError("ERC number not assigned")
+    return ERC_NUMBER
+
+
 def path_indices(d: int, a: int, p: int, k: int, w: int) -> tuple:
     for v in (d, a, p, k, w):
         if not 0 <= v < HARDENED:
             raise ValueError("index out of range")
+    if k == 0:
+        raise ValueError("k must be a chain ID")
     if p in RESERVED_PURPOSES:
         raise ValueError("reserved purpose")
-    return PREFIX + (d | HARDENED, a | HARDENED, p | HARDENED, k, w)
+    prefix = (44 | HARDENED, 60 | HARDENED, erc_number() | HARDENED)
+    return prefix + (d | HARDENED, a | HARDENED, p | HARDENED, k, w)
 
 
 def path_string(d: int, a: int, p: int, k: int, w: int) -> str:
     path_indices(d, a, p, k, w)
-    return f"m/44'/60'/7702'/{d}'/{a}'/{p}'/{k}/{w}"
+    return f"m/44'/60'/{erc_number()}'/{d}'/{a}'/{p}'/{k}/{w}"
 
 
 def chain_level(chain_id: int) -> int:
-    return chain_id if 0 < chain_id < HARDENED else 0
+    if not 0 < chain_id < HARDENED:
+        raise ValueError("chain ID out of scope")
+    return chain_id
 
 
-def may_sign(k: int, chain_id: int) -> bool:
-    # Applies to transactions and EIP-7702 authorizations alike.
-    return k == 0 or chain_id == k
-
-
-def encode_request(d: int, a: int, p: int, k: int, w: int) -> bytes:
-    path_indices(d, a, p, k, w)
-    return b"".join(v.to_bytes(4, "big") for v in (d, a, p, k, w))
-
-
-def decode_request(data: bytes) -> tuple:
-    if len(data) != 20:
-        raise ValueError("request must be 20 bytes")
-    fields = (int.from_bytes(data[i:i + 4], "big") for i in range(0, 20, 4))
-    return path_indices(*fields)
+def signing_policy(k: int, chain_id: int, authorization: bool) -> str:
+    # "sign", "confirm" (warn and ask the user) or "refuse".
+    if authorization and chain_id == 0:
+        return "refuse"
+    return "sign" if chain_id == k else "confirm"
 ```
 
-The address follows from any BIP-32 implementation, for example with `eth_account`:
+Once `ERC_NUMBER` is set, the address follows from any BIP-32 implementation, for example with `eth_account`:
 
 ```python
 from eth_account import Account
@@ -289,17 +290,19 @@ acct = Account.from_mnemonic(mnemonic, account_path=path)
 
 ## Security Considerations
 
-**Non-hardened levels.** As stated in BIP-32, the extended public key of a node together with the private key of any of its non-hardened children reveals the private key of that node. With this layout, an extended public key of a `(d, a, p)` node at depth 6 plus one leaked leaf private key reveals every key of that `(d, a, p)` subtree, on every chain. The hardened levels `d'`, `a'` and `p'` stop the leak there. Wallets SHOULD NOT export the extended public key of a subtree whose leaf private keys are used outside the signing device, for instance gas keys held by a server. Such keys SHOULD live under a dedicated account `a`.
+**Non-hardened levels.** As stated in BIP-32, the extended public key of a node together with the private key of any of its non-hardened children reveals the private key of that node. With this layout, an extended public key of a `(d, a, p)` node at depth 6 plus one leaked leaf private key reveals every key of that `(d, a, p)` subtree, on every chain. The hardened levels `d'`, `a'` and `p'` stop the leak there. Wallets SHOULD NOT export the extended public key of a subtree whose leaf private keys are used outside the signer, for instance gas keys held by a server. Such keys SHOULD live under a dedicated account `a`.
 
-**Delegation authority.** The key at any path of this subtree can sign EIP-7702 authorizations and replace the delegate of its account. Whoever holds the key controls the account, whatever the delegate code enforces. Signing devices SHOULD display the chain ID, the delegate address and the nonce of an authorization tuple before signing it, and SHOULD warn when the chain ID is `0`, which makes the authorization valid on every chain. For keys derived with `k != 0`, the chain rule above lets the device refuse such authorizations outright.
+**Delegation authority.** The key at any path of this subtree can sign EIP-7702 authorizations and replace the delegate of its account. Whoever holds the key controls the account, whatever the delegate code enforces. Wallets and signers SHOULD display the chain ID, the delegate address and the nonce of an authorization tuple before signing it. An authorization whose chain ID is `0` would be valid on every chain; keys of this subtree never sign one.
 
-**Application scoping.** A host that lets an application derive keys, such as a privacy protocol plugin executing calls after a withdrawal, SHOULD give it access to `m/44'/60'/7702'/d'` for the protocol it serves, or to `m/44'/60'/7702'/d'/a'/p'` for one purpose, and never to other protocols, other purposes or keys outside this ERC. Because `d'`, `a'` and `p'` are hardened, a compromised application then controls the addresses of that subtree and nothing else. Granting single paths of main accounts, such as `m/44'/60'/0'/0/i`, exposes those accounts to the application.
+**Application scoping.** A host that lets an application derive keys, such as a privacy protocol plugin executing calls after a withdrawal, SHOULD give it access to `m/44'/60'/N'/d'` for the protocol it serves, or to `m/44'/60'/N'/d'/a'/p'` for one purpose, and never to other protocols, other purposes or keys outside this ERC. Because `d'`, `a'` and `p'` are hardened, a compromised application then controls the addresses of that subtree and nothing else. Granting single paths of main accounts, such as `m/44'/60'/0'/0/i`, exposes those accounts to the application.
 
-**Prefix isolation.** Locking a dedicated application to `m/44'/60'/7702'` or to `m/44'/60'/7702'/d'` constrains that application only. Any application allowed on `m/44'/60'`, such as a generic Ethereum application, can also derive and sign with keys of this subtree.
+**Prefix isolation.** Locking a dedicated application to `m/44'/60'/N'` or to `m/44'/60'/N'/d'` constrains that application only. Any application allowed on `m/44'/60'`, such as a generic Ethereum application, can also derive and sign with keys of this subtree.
+
+**Signers restricted to a subtree.** A signer that restricts an application to `m/44'/60'/N'` or to `m/44'/60'/N'/d'` SHOULD take the values `d`, `a`, `p`, `k` and `w` from the application and build the path itself, rather than accept a full path, so that the application cannot reach keys outside its subtree. It SHOULD reject `k = 0` and reserved purposes, show the protocol, purpose and chain of the key in use, and apply the chain rules of this ERC before signing.
 
 **Applications sharing a seed.** The protocol level prevents collisions between applications serving different protocols. Two applications serving the same protocol from the same seed still keep separate counters. The on-chain check before use reduces collisions between them, but it does not see an index the other application has reserved and not used yet.
 
-**Separation and privacy.** Separate keys do not prevent addresses from being linked on chain. A transfer between two addresses of the same seed, such as funding a payment address from a gas address or bridging between the accounts of two chains, links them publicly. Wallets that offer purpose or chain separation for privacy SHOULD avoid direct transfers between the separated addresses.
+**Separation and privacy.** Separate keys do not prevent addresses from being linked on chain. A transfer between two addresses of the same seed, such as funding a payment address from a gas address or bridging between the accounts of two chains, links them publicly. Signing with a key on a chain other than `k`, for instance to move bridged funds, makes the address active on two chains and links that activity; the warning shown before such a signature SHOULD say so. Wallets that offer purpose or chain separation for privacy SHOULD avoid direct transfers between the separated addresses.
 
 ## Copyright
 
